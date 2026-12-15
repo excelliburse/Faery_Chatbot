@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from app.backend.gemma_service import GemmaService
 from app.backend.storage import ChatStorage
-from app.backend.worker import ChatWorker
+from app.backend.worker import ChatWorker, TitleWorker
 from app.config import AI_DISPLAY_NAME, AVAILABLE_MODELS, DEFAULT_SYSTEM_PROMPT
 from app.ui.widgets import ChatBubble, ChatInputBox
 
@@ -32,6 +32,7 @@ class MainWindow(QMainWindow):
         self._active_bot_bubble: ChatBubble | None = None
         self._current_session_id: str | None = None
         self._first_chunk = True
+        self._title_worker: TitleWorker | None = None
 
         self.setWindowTitle(f"{AI_DISPLAY_NAME} Desktop Chat")
         self.resize(1040, 720)
@@ -99,8 +100,27 @@ class MainWindow(QMainWindow):
             """
         )
         self._session_list.itemClicked.connect(self._on_session_clicked)
+        self._session_list.itemChanged.connect(self._on_session_renamed)
 
-        self._delete_chat_btn = QPushButton("Delete Selected Chat")
+        sidebar_actions = QHBoxLayout()
+        self._rename_chat_btn = QPushButton("Rename")
+        self._rename_chat_btn.setCursor(Qt.PointingHandCursor)
+        self._rename_chat_btn.setStyleSheet(
+            """
+            QPushButton {
+                background-color: #1e293b;
+                color: #e2e8f0;
+                border: 1px solid #334155;
+                border-radius: 6px;
+                padding: 7px 10px;
+            }
+            QPushButton:hover { background-color: #334155; }
+            QPushButton:disabled { color: #64748b; }
+            """
+        )
+        self._rename_chat_btn.clicked.connect(self._trigger_rename_selected)
+
+        self._delete_chat_btn = QPushButton("Delete")
         self._delete_chat_btn.setCursor(Qt.PointingHandCursor)
         self._delete_chat_btn.setStyleSheet(
             """
@@ -117,10 +137,13 @@ class MainWindow(QMainWindow):
         )
         self._delete_chat_btn.clicked.connect(self._delete_current_session)
 
+        sidebar_actions.addWidget(self._rename_chat_btn)
+        sidebar_actions.addWidget(self._delete_chat_btn)
+
         sidebar_layout.addWidget(self._new_chat_btn)
         sidebar_layout.addWidget(history_label)
         sidebar_layout.addWidget(self._session_list, stretch=1)
-        sidebar_layout.addWidget(self._delete_chat_btn)
+        sidebar_layout.addLayout(sidebar_actions)
 
         # --- Right Chat Panel ---
         chat_panel = QWidget()
@@ -208,14 +231,21 @@ class MainWindow(QMainWindow):
             self._start_new_session()
 
     def _refresh_session_list(self) -> None:
-        self._session_list.clear()
-        for session in self._storage.list_sessions():
-            item = QListWidgetItem(session["title"])
-            item.setData(Qt.UserRole, session["id"])
-            item.setToolTip(f"Model: {session['model']}\nUpdated: {session['updated_at']}")
-            self._session_list.addItem(item)
-            if session["id"] == self._current_session_id:
-                self._session_list.setCurrentItem(item)
+     self._session_list.blockSignals(True)
+     try:
+         self._session_list.clear()
+         for session in self._storage.list_sessions():
+             item = QListWidgetItem(session["title"])
+             item.setData(Qt.UserRole, session["id"])
+             item.setFlags(item.flags() | Qt.ItemIsEditable)
+             item.setToolTip(
+                 f"Double-click to rename\nModel: {session['model']}\nUpdated: {session['updated_at']}"
+             )
+             self._session_list.addItem(item)
+             if session["id"] == self._current_session_id:
+                 self._session_list.setCurrentItem(item)
+     finally:
+         self._session_list.blockSignals(False)
 
     def _clear_messages_ui(self) -> None:
         while self._messages_layout.count() > 1:
@@ -331,6 +361,7 @@ class MainWindow(QMainWindow):
         self._input_box.setDisabled(busy)
         self._model_combo.setDisabled(busy)
         self._new_chat_btn.setDisabled(busy)
+        self._rename_chat_btn.setDisabled(busy)
         self._delete_chat_btn.setDisabled(busy)
         self._session_list.setDisabled(busy)
 
@@ -373,13 +404,58 @@ class MainWindow(QMainWindow):
             self._active_bot_bubble.append_text(chunk)
         self._scroll_to_bottom()
 
+    def _trigger_rename_selected(self) -> None:
+     item = self._session_list.currentItem()
+     if item is not None:
+         self._session_list.editItem(item)
+
+    def _on_session_renamed(self, item: QListWidgetItem) -> None:
+        session_id = item.data(Qt.UserRole)
+        new_title = item.text().strip()
+        if not session_id:
+            return
+
+        if not new_title:
+            # Revert empty input back to the saved title
+            session = self._storage.get_session(session_id)
+            if session:
+                self._session_list.blockSignals(True)
+                item.setText(session["title"])
+                self._session_list.blockSignals(False)
+            return
+
+        self._storage.rename_session(session_id, new_title, is_custom=True)
+
     def _on_response_finished(self, full_text: str) -> None:
         if self._current_session_id and full_text.strip():
             self._storage.add_message(self._current_session_id, "model", full_text)
+
+            session = self._storage.get_session(self._current_session_id)
+            messages = self._storage.get_messages(self._current_session_id)
+
+            # Auto-summarize title after the first user/model exchange if not manually renamed
+            if session and not session["is_custom_title"] and len(messages) == 2:
+                self._title_worker = TitleWorker(
+                    service=self._service,
+                    session_id=self._current_session_id,
+                    model_name=self._model_combo.currentText(),
+                    user_message=messages[0]["content"],
+                    assistant_reply=messages[1]["content"],
+                )
+                self._title_worker.title_generated.connect(self._on_title_generated)
+                self._title_worker.start()
+
             self._refresh_session_list()
+
         self._set_busy(False)
         self._active_bot_bubble = None
         self._input_box.setFocus()
+
+    def _on_title_generated(self, session_id: str, title: str) -> None:
+        session = self._storage.get_session(session_id)
+        if session and not session["is_custom_title"]:
+            self._storage.rename_session(session_id, title, is_custom=False)
+            self._refresh_session_list()
 
     def _on_error(self, error_message: str) -> None:
         if self._active_bot_bubble is not None:
@@ -393,5 +469,7 @@ class MainWindow(QMainWindow):
         if self._worker and self._worker.isRunning():
             self._worker.requestInterruption()
             self._worker.wait(2000)
+        if self._title_worker and self._title_worker.isRunning():
+            self._title_worker.wait(2000)
         self._storage.close()
         super().closeEvent(event)

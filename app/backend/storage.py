@@ -23,6 +23,7 @@ class ChatStorage:
                 title TEXT NOT NULL,
                 model TEXT NOT NULL,
                 system_prompt TEXT NOT NULL,
+                is_custom_title INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -37,6 +38,17 @@ class ChatStorage:
             );
             """
         )
+
+        # Safe migration if chat_history.db was created before is_custom_title existed
+        columns = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(sessions)").fetchall()
+        }
+        if "is_custom_title" not in columns:
+            self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN is_custom_title INTEGER NOT NULL DEFAULT 0"
+            )
+
         self._conn.commit()
 
     @staticmethod
@@ -62,18 +74,30 @@ class ChatStorage:
 
     def list_sessions(self) -> list[dict]:
         rows = self._conn.execute(
-            "SELECT id, title, model, system_prompt, created_at, updated_at "
+            "SELECT id, title, model, system_prompt, is_custom_title, created_at, updated_at "
             "FROM sessions ORDER BY updated_at DESC"
         ).fetchall()
         return [dict(row) for row in rows]
 
     def get_session(self, session_id: str) -> dict | None:
         row = self._conn.execute(
-            "SELECT id, title, model, system_prompt, created_at, updated_at "
+            "SELECT id, title, model, system_prompt, is_custom_title, created_at, updated_at "
             "FROM sessions WHERE id = ?",
             (session_id,),
         ).fetchone()
         return dict(row) if row else None
+
+    def rename_session(
+        self, session_id: str, new_title: str, is_custom: bool = True
+    ) -> None:
+        clean = new_title.strip()
+        if not clean:
+            return
+        self._conn.execute(
+            "UPDATE sessions SET title = ?, is_custom_title = ? WHERE id = ?",
+            (clean[:80], 1 if is_custom else 0, session_id),
+        )
+        self._conn.commit()
 
     def update_session_model(self, session_id: str, model: str) -> None:
         self._conn.execute(

@@ -25,3 +25,36 @@ class ChatWorker(QThread):
             self.finished_response.emit("".join(full_reply))
         except Exception as exc:
             self.error_occurred.emit(str(exc))
+
+class TitleWorker(QThread):
+    """Generates a conversation summary title in the background."""
+
+    title_generated = Signal(str, str)  # (session_id, generated_title)
+
+    def __init__(
+        self,
+        service: GemmaService,
+        session_id: str,
+        model_name: str,
+        user_message: str,
+        assistant_reply: str,
+    ) -> None:
+        super().__init__()
+        self._service = service
+        self._session_id = session_id
+        self._model_name = model_name
+        self._user_message = user_message
+        self._assistant_reply = assistant_reply
+
+    def run(self) -> None:
+        try:
+            title = self._service.generate_title(
+                self._model_name,
+                self._user_message,
+                self._assistant_reply,
+            )
+            if title:
+                self.title_generated.emit(self._session_id, title)
+        except Exception:
+            # Keep the fallback truncated prompt title if summarization fails
+            pass

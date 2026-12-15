@@ -85,6 +85,24 @@ class GemmaService:
             history=history or None,
         )
 
+    def generate_title(
+        self, model_name: str, user_message: str, assistant_reply: str
+    ) -> str:
+        """Generates a concise 3-6 word summary title for a conversation."""
+        prompt = (
+            "Summarize this conversation into a short title of 3 to 6 words. "
+            "Return ONLY the title text with no quotes, markdown, or trailing punctuation.\n\n"
+            f"User: {user_message[:500]}\n"
+            f"Assistant: {assistant_reply[:500]}"
+        )
+        response = self._client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.3),
+        )
+        title = (response.text or "").strip().strip("\"'.,:;!?")
+        return title[:60] if title else ""
+
     def stream_message(self, user_message: str) -> Generator[str, None, None]:
         """Sends a user message and yields response text chunks as they arrive."""
         if self._chat is None:

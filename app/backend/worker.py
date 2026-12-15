@@ -26,35 +26,61 @@ class ChatWorker(QThread):
         except Exception as exc:
             self.error_occurred.emit(str(exc))
 
-class TitleWorker(QThread):
-    """Generates a conversation summary title in the background."""
 
-    title_generated = Signal(str, str)  # (session_id, generated_title)
+class TitleWorker(QThread):
+    """Generates a summary title for a single session in the background."""
+
+    title_generated = Signal(str, str, int)  # (session_id, generated_title, message_count)
 
     def __init__(
         self,
         service: GemmaService,
         session_id: str,
         model_name: str,
-        user_message: str,
-        assistant_reply: str,
+        messages: list[dict],
     ) -> None:
         super().__init__()
         self._service = service
         self._session_id = session_id
         self._model_name = model_name
-        self._user_message = user_message
-        self._assistant_reply = assistant_reply
+        self._messages = messages
 
     def run(self) -> None:
         try:
-            title = self._service.generate_title(
-                self._model_name,
-                self._user_message,
-                self._assistant_reply,
+            title = self._service.generate_title_from_messages(
+                self._model_name, self._messages
             )
             if title:
-                self.title_generated.emit(self._session_id, title)
+                self.title_generated.emit(
+                    self._session_id, title, len(self._messages)
+                )
         except Exception:
-            # Keep the fallback truncated prompt title if summarization fails
             pass
+
+
+class StartupTitleSyncWorker(QThread):
+    """Re-summarizes saved chat titles sequentially when new messages exist."""
+
+    title_generated = Signal(str, str, int)  # (session_id, updated_title, message_count)
+
+    def __init__(
+        self,
+        service: GemmaService,
+        sessions_with_messages: list[tuple[str, str, list[dict]]],
+    ) -> None:
+        super().__init__()
+        self._service = service
+        self._items = sessions_with_messages
+
+    def run(self) -> None:
+        for session_id, model_name, messages in self._items:
+            if self.isInterruptionRequested():
+                break
+            try:
+                title = self._service.generate_title_from_messages(
+                    model_name, messages
+                )
+                if title:
+                    self.title_generated.emit(session_id, title, len(messages))
+            except Exception:
+                continue

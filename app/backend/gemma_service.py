@@ -4,7 +4,7 @@ from google.genai import types
 
 
 class GemmaService:
-    """Manages online Gemma 3 chat sessions via the Google GenAI SDK."""
+    """Manages online Gemma/Gemini chat sessions via the Google GenAI SDK."""
 
     def __init__(self, api_key: str) -> None:
         if not api_key:
@@ -36,25 +36,46 @@ class GemmaService:
         self,
         model_name: str,
         system_prompt: str = "",
+        saved_messages: list[dict] | None = None,
         temperature: float = 0.7,
     ) -> None:
-        """Initializes or resets a multi-turn Gemma 3 chat session."""
+        """Initializes a chat session, optionally restoring saved conversation history."""
         history: list[types.Content] = []
+
         if system_prompt.strip():
-            history = [
-                types.Content(
-                    role="user",
-                    parts=[
-                        types.Part.from_text(
-                            text=f"Follow these instructions for our entire conversation:\n{system_prompt.strip()}"
-                        )
-                    ],
-                ),
-                types.Content(
-                    role="model",
-                    parts=[types.Part.from_text(text="Understood. I will follow those instructions.")],
-                ),
-            ]
+            history.extend(
+                [
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_text(
+                                text=f"Follow these instructions for our entire conversation:\n{system_prompt.strip()}"
+                            )
+                        ],
+                    ),
+                    types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text="Understood. I will follow those instructions.")],
+                    ),
+                ]
+            )
+
+        if saved_messages:
+            for msg in saved_messages:
+                history.append(
+                    types.Content(
+                        role=msg["role"],
+                        parts=[types.Part.from_text(text=msg["content"])],
+                    )
+                )
+            # Ensure alternating user/model turns if a previous turn was interrupted
+            if history and history[-1].role == "user":
+                history.append(
+                    types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text="(Previous response interrupted.)")],
+                    )
+                )
 
         config = types.GenerateContentConfig(temperature=temperature)
         self._current_model = model_name
@@ -63,6 +84,24 @@ class GemmaService:
             config=config,
             history=history or None,
         )
+
+    def generate_title(
+        self, model_name: str, user_message: str, assistant_reply: str
+    ) -> str:
+        """Generates a concise 3-6 word summary title for a conversation."""
+        prompt = (
+            "Summarize this conversation into a short title of 3 to 6 words. "
+            "Return ONLY the title text with no quotes, markdown, or trailing punctuation.\n\n"
+            f"User: {user_message[:500]}\n"
+            f"Assistant: {assistant_reply[:500]}"
+        )
+        response = self._client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.3),
+        )
+        title = (response.text or "").strip().strip("\"'.,:;!?")
+        return title[:60] if title else ""
 
     def stream_message(self, user_message: str) -> Generator[str, None, None]:
         """Sends a user message and yields response text chunks as they arrive."""

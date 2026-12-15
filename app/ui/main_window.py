@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from app.backend.gemma_service import GemmaService
 from app.backend.storage import ChatStorage
-from app.backend.worker import ChatWorker, TitleWorker
+from app.backend.worker import ChatWorker, StartupTitleSyncWorker, TitleWorker
 from app.config import AI_DISPLAY_NAME, AVAILABLE_MODELS, DEFAULT_SYSTEM_PROMPT
 from app.ui.widgets import ChatBubble, ChatInputBox
 
@@ -33,6 +33,7 @@ class MainWindow(QMainWindow):
         self._current_session_id: str | None = None
         self._first_chunk = True
         self._title_worker: TitleWorker | None = None
+        self._startup_title_worker: StartupTitleSyncWorker | None = None
 
         self.setWindowTitle(f"{AI_DISPLAY_NAME} Desktop Chat")
         self.resize(1040, 720)
@@ -223,12 +224,13 @@ class MainWindow(QMainWindow):
         splitter.setSizes([250, 790])
 
     def _load_initial_state(self) -> None:
-        self._refresh_session_list()
-        sessions = self._storage.list_sessions()
-        if sessions:
-            self._load_session(sessions[0]["id"])
-        else:
-            self._start_new_session()
+     self._refresh_session_list()
+     sessions = self._storage.list_sessions()
+     if sessions:
+         self._load_session(sessions[0]["id"])
+         self._sync_titles_on_startup()
+     else:
+         self._start_new_session()
 
     def _refresh_session_list(self) -> None:
      self._session_list.blockSignals(True)
@@ -426,6 +428,34 @@ class MainWindow(QMainWindow):
 
         self._storage.rename_session(session_id, new_title, is_custom=True)
 
+    def _sync_titles_on_startup(self) -> None:
+        """Queues only sessions that have new messages since their last summary title."""
+        available_models = {
+            self._model_combo.itemText(i) for i in range(self._model_combo.count())
+        }
+        fallback_model = self._model_combo.currentText()
+
+        to_update: list[tuple[str, str, list[dict]]] = []
+        for session in self._storage.list_sessions():
+            if session["is_custom_title"]:
+                continue
+            messages = self._storage.get_messages(session["id"])
+            if len(messages) < 2:
+                continue
+            # Skip if no new messages were added since the title was last generated
+            if len(messages) <= session["titled_message_count"]:
+                continue
+
+            model_name = (
+                session["model"] if session["model"] in available_models else fallback_model
+            )
+            to_update.append((session["id"], model_name, messages))
+
+        if to_update:
+            self._startup_title_worker = StartupTitleSyncWorker(self._service, to_update)
+            self._startup_title_worker.title_generated.connect(self._on_title_generated)
+            self._startup_title_worker.start()
+
     def _on_response_finished(self, full_text: str) -> None:
         if self._current_session_id and full_text.strip():
             self._storage.add_message(self._current_session_id, "model", full_text)
@@ -433,14 +463,12 @@ class MainWindow(QMainWindow):
             session = self._storage.get_session(self._current_session_id)
             messages = self._storage.get_messages(self._current_session_id)
 
-            # Auto-summarize title after the first user/model exchange if not manually renamed
             if session and not session["is_custom_title"] and len(messages) == 2:
                 self._title_worker = TitleWorker(
                     service=self._service,
                     session_id=self._current_session_id,
                     model_name=self._model_combo.currentText(),
-                    user_message=messages[0]["content"],
-                    assistant_reply=messages[1]["content"],
+                    messages=messages,
                 )
                 self._title_worker.title_generated.connect(self._on_title_generated)
                 self._title_worker.start()
@@ -451,11 +479,28 @@ class MainWindow(QMainWindow):
         self._active_bot_bubble = None
         self._input_box.setFocus()
 
-    def _on_title_generated(self, session_id: str, title: str) -> None:
+    def _on_title_generated(
+        self, session_id: str, title: str, message_count: int
+    ) -> None:
         session = self._storage.get_session(session_id)
-        if session and not session["is_custom_title"]:
-            self._storage.rename_session(session_id, title, is_custom=False)
-            self._refresh_session_list()
+        if not session or session["is_custom_title"]:
+            return
+
+        self._storage.rename_session(
+            session_id,
+            title,
+            is_custom=False,
+            titled_message_count=message_count,
+        )
+        self._session_list.blockSignals(True)
+        try:
+            for index in range(self._session_list.count()):
+                item = self._session_list.item(index)
+                if item and item.data(Qt.UserRole) == session_id:
+                    item.setText(title)
+                    break
+        finally:
+            self._session_list.blockSignals(False)
 
     def _on_error(self, error_message: str) -> None:
         if self._active_bot_bubble is not None:
@@ -471,5 +516,8 @@ class MainWindow(QMainWindow):
             self._worker.wait(2000)
         if self._title_worker and self._title_worker.isRunning():
             self._title_worker.wait(2000)
+        if self._startup_title_worker and self._startup_title_worker.isRunning():
+            self._startup_title_worker.requestInterruption()
+            self._startup_title_worker.wait(2000)
         self._storage.close()
         super().closeEvent(event)

@@ -85,15 +85,25 @@ class GemmaService:
             history=history or None,
         )
 
-    def generate_title(
-        self, model_name: str, user_message: str, assistant_reply: str
+    def generate_title_from_messages(
+        self, model_name: str, messages: list[dict]
     ) -> str:
-        """Generates a concise 3-6 word summary title for a conversation."""
+        """Generates a concise 3-6 word summary title from a conversation's messages."""
+        if not messages:
+            return ""
+
+        # Condense to recent messages (capped to keep the prompt fast and lightweight)
+        recent = messages[-8:]
+        transcript_lines = []
+        for msg in recent:
+            speaker = "User" if msg["role"] == "user" else "Assistant"
+            transcript_lines.append(f"{speaker}: {msg['content'][:300]}")
+        transcript = "\n".join(transcript_lines)
+
         prompt = (
             "Summarize this conversation into a short title of 3 to 6 words. "
             "Return ONLY the title text with no quotes, markdown, or trailing punctuation.\n\n"
-            f"User: {user_message[:500]}\n"
-            f"Assistant: {assistant_reply[:500]}"
+            f"{transcript}"
         )
         response = self._client.models.generate_content(
             model=model_name,

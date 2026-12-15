@@ -277,7 +277,7 @@ class MainWindow(QMainWindow):
         status_dot.setStyleSheet(
             f"color: {NEON_MINT}; font-size: 10px; background: transparent; border: none;"
         )
-        title_label = QLabel("Active Workspace")
+        title_label = QLabel("Faery Chat Session")
         title_label.setStyleSheet(
             f"font-family: {FONT_FAMILY}; color: {TEXT_PRIMARY}; font-size: 14px; "
             "font-weight: 600; background: transparent; border: none;"

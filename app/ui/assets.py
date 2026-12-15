@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 
 
 def resource_path(relative_path: str) -> Path:
@@ -36,6 +36,12 @@ def load_logo_pixmap(size: int = 64, fallback_letter: str = "A") -> QPixmap:
     painter.end()
     return pixmap
 
+def load_app_icon(fallback_letter: str = "F") -> QIcon:
+    """Builds a multi-resolution QIcon for crisp Windows title bar and taskbar display."""
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        icon.addPixmap(load_logo_pixmap(size, fallback_letter))
+    return icon
 
 def load_splash_pixmap(
     app_name: str, max_width: int = 560, max_height: int = 400

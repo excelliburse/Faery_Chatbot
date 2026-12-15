@@ -1,4 +1,5 @@
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -19,6 +20,7 @@ from app.backend.storage import ChatStorage
 from app.backend.worker import ChatWorker, TitleWorker
 from app.config import AI_DISPLAY_NAME, AVAILABLE_MODELS, DEFAULT_SYSTEM_PROMPT
 from app.ui.widgets import ChatBubble, ChatInputBox
+from app.ui.assets import load_logo_pixmap
 
 
 class MainWindow(QMainWindow):
@@ -35,6 +37,7 @@ class MainWindow(QMainWindow):
         self._title_worker: TitleWorker | None = None
 
         self.setWindowTitle(f"{AI_DISPLAY_NAME} Desktop Chat")
+        self.setWindowIcon(QIcon(load_logo_pixmap(64, AI_DISPLAY_NAME)))
         self.resize(1040, 720)
         self._setup_ui()
         self._load_initial_state()
@@ -152,6 +155,11 @@ class MainWindow(QMainWindow):
         main_layout.setSpacing(10)
 
         top_bar = QHBoxLayout()
+
+        logo_label = QLabel()
+        logo_label.setPixmap(load_logo_pixmap(28, AI_DISPLAY_NAME))
+        logo_label.setFixedSize(28, 28)
+
         title_label = QLabel(f"{AI_DISPLAY_NAME} Chat")
         title_label.setStyleSheet("color: #f8fafc; font-size: 16px; font-weight: bold;")
 
@@ -171,6 +179,7 @@ class MainWindow(QMainWindow):
         )
         self._model_combo.currentTextChanged.connect(self._on_model_changed)
 
+        top_bar.addWidget(logo_label)
         top_bar.addWidget(title_label)
         top_bar.addStretch()
         top_bar.addWidget(self._model_combo)

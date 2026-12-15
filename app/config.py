@@ -98,3 +98,4 @@ You're not just an AI that gives answers. You're the clever, slightly chaotic, b
 
 Be helpful first. Be funny second. Be sassy always—but know when to behave."""
 AI_DISPLAY_NAME: str = "Faery"
+SPLASH_DURATION_MS: int = 2500  # 2.5 seconds (change to 3000 for 3 seconds, etc.)

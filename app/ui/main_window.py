@@ -21,6 +21,7 @@ from app.backend.storage import ChatStorage
 from app.backend.worker import ChatWorker, StartupTitleSyncWorker, TitleWorker
 from app.config import AI_DISPLAY_NAME, AVAILABLE_MODELS, DEFAULT_SYSTEM_PROMPT
 from app.ui.assets import load_logo_pixmap
+from app.ui.sounds import SoundManager
 from app.ui.theme import (
     ELECTRIC_VIOLET,
     FONT_FAMILY,
@@ -50,6 +51,7 @@ class MainWindow(QMainWindow):
         self._active_bot_bubble: ChatBubble | None = None
         self._current_session_id: str | None = None
         self._first_chunk = True
+        self._sounds = SoundManager(self)
 
         self.setWindowTitle(f"{AI_DISPLAY_NAME} — AI Assistant")
         self.setWindowIcon(QIcon(load_logo_pixmap(64, AI_DISPLAY_NAME)))
@@ -355,6 +357,7 @@ class MainWindow(QMainWindow):
         input_row.setSpacing(10)
 
         self._input_box = ChatInputBox()
+        self._input_box.submit_requested.connect(self._sounds.play_click)
         self._input_box.submit_requested.connect(self._send_message)
 
         self._send_btn = QPushButton("Send")
@@ -595,6 +598,8 @@ class MainWindow(QMainWindow):
         if not prompt or (self._worker and self._worker.isRunning()):
             return
 
+        self._send_btn.pressed.connect(self._sounds.play_click)
+
         if self._current_session_id is None:
             self._current_session_id = self._storage.create_session(
                 title=prompt,
@@ -622,6 +627,7 @@ class MainWindow(QMainWindow):
         if self._active_bot_bubble is None:
             return
         if self._first_chunk:
+            self._sounds.play_bubble()
             self._active_bot_bubble.set_text(chunk)
             self._first_chunk = False
         else:

@@ -1,0 +1,75 @@
+from collections.abc import Generator
+from google import genai
+from google.genai import types
+
+
+class GemmaService:
+    """Manages online Gemma 3 chat sessions via the Google GenAI SDK."""
+
+    def __init__(self, api_key: str) -> None:
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY is missing. Please set it in your .env file.")
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(api_version="v1beta"),
+        )
+        self._chat = None
+        self._current_model: str = ""
+
+    def list_chat_models(self) -> list[str]:
+        """Returns available generateContent model IDs, prioritizing Gemma models."""
+        models: list[str] = []
+        for m in self._client.models.list():
+            actions = (
+                getattr(m, "supported_actions", None)
+                or getattr(m, "supported_generation_methods", None)
+                or []
+            )
+            if "generateContent" in actions and m.name:
+                models.append(m.name.removeprefix("models/"))
+
+        gemma_models = [name for name in models if "gemma" in name.lower()]
+        other_models = [name for name in models if "gemma" not in name.lower()]
+        return gemma_models + other_models
+
+    def start_new_chat(
+        self,
+        model_name: str,
+        system_prompt: str = "",
+        temperature: float = 0.7,
+    ) -> None:
+        """Initializes or resets a multi-turn Gemma 3 chat session."""
+        history: list[types.Content] = []
+        if system_prompt.strip():
+            history = [
+                types.Content(
+                    role="user",
+                    parts=[
+                        types.Part.from_text(
+                            text=f"Follow these instructions for our entire conversation:\n{system_prompt.strip()}"
+                        )
+                    ],
+                ),
+                types.Content(
+                    role="model",
+                    parts=[types.Part.from_text(text="Understood. I will follow those instructions.")],
+                ),
+            ]
+
+        config = types.GenerateContentConfig(temperature=temperature)
+        self._current_model = model_name
+        self._chat = self._client.chats.create(
+            model=model_name,
+            config=config,
+            history=history or None,
+        )
+
+    def stream_message(self, user_message: str) -> Generator[str, None, None]:
+        """Sends a user message and yields response text chunks as they arrive."""
+        if self._chat is None:
+            raise RuntimeError("Chat session has not been initialized.")
+
+        response_stream = self._chat.send_message_stream(user_message)
+        for chunk in response_stream:
+            if chunk.text:
+                yield chunk.text
